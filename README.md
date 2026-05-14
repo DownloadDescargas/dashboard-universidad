@@ -1,59 +1,134 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Plataforma de Análisis Estadístico Académico
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Sistema web para la Dirección Académica que ingiere CSVs históricos de la institución, calcula los indicadores oficiales (Matrícula, Aprovechamiento, Reprobación, Deserción, Eficiencia Terminal, Titulación, y opcionales) y los presenta como dashboards interactivos por subsistema.
 
-## About Laravel
+## Stack
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+| Capa | Tecnología |
+|------|------------|
+| Backend | FastAPI 0.115 · Python 3.12 · SQLAlchemy 2 async · Pandas · Celery |
+| Frontend | React 18 · TypeScript · Vite · Tailwind · ECharts · TanStack Query |
+| Base de datos | PostgreSQL 16 |
+| Cache / Cola | Redis 7 |
+| Servidor web | Nginx |
+| Orquestación | Docker Compose |
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Requisitos
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- Docker 24+ y Docker Compose v2
+- 4 GB RAM disponibles (recomendado 8 GB)
+- Puerto 80 (producción) o 5173+8000 (desarrollo) libres
 
-## Learning Laravel
+## Instalación rápida (PRODUCCIÓN)
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+```bash
+./start.sh
+```
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+El script:
+1. Verifica que Docker esté instalado.
+2. Genera `.env` con secretos aleatorios (solo la primera vez).
+3. Construye las imágenes y arranca los servicios.
+4. Aplica migraciones y crea el usuario admin inicial.
+5. Imprime la URL de acceso y las credenciales generadas.
 
-## Laravel Sponsors
+Acceso por defecto: **http://localhost** · usuario y contraseña impresos al final.
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+### Comandos útiles en producción
 
-### Premium Partners
+```bash
+docker compose ps                   # estado de los servicios
+docker compose logs -f backend      # logs en vivo
+docker compose down                 # detener (datos persisten)
+docker compose down -v              # detener y borrar datos
+docker compose up -d --build        # reconstruir tras cambios
+docker compose --profile worker up -d --scale worker=4   # escalar workers
+```
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+## Desarrollo local
 
-## Contributing
+```bash
+./dev.sh           # levantar con hot-reload
+./dev.sh logs      # ver logs
+./dev.sh shell     # bash dentro del contenedor backend
+./dev.sh down      # detener
+./dev.sh reset     # detener y borrar volúmenes
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Endpoints de desarrollo:
+- Frontend (Vite): http://localhost:5173
+- Backend (API + docs): http://localhost:8000/api/docs
+- Admin de prueba: `admin@universidad.edu` / `admin12345`
 
-## Code of Conduct
+Hot-reload activo en `backend/app/**` y `frontend/src/**`.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Arquitectura
 
-## Security Vulnerabilities
+```
+Nginx (80) ─┬─► /        → React SPA (build estático)
+            └─► /api/*   → FastAPI (uvicorn workers)
+                          ├─► PostgreSQL  (datos)
+                          └─► Redis  ◄────► Celery workers (procesado CSV)
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+- **Multi-tenant por subsistema**: 7 subsistemas (Tecnológicos de Estudios Superiores, Estatales, Interculturales, Tecnológicas, Politécnicas, Normales, Particulares) con aislamiento por `subsistema_id`.
+- **Carga CSV asíncrona**: el endpoint encola un job en Celery; el frontend hace polling cada 3s.
+- **JWT con refresh**: access (15 min) + refresh (7 días).
 
-## License
+## Mapeo Requisitos → Implementación
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+| RF | Implementación |
+|----|----------------|
+| 01 Auth + control acceso | `/api/v1/auth/login` + JWT + RBAC (`admin` / `usuario`) |
+| 02 Gestión de cuentas | `/api/v1/users` (solo admin) |
+| 03 Carga CSV | `/api/v1/uploads` → Celery → validación Pandas |
+| 04 Matrícula | `/api/v1/matricula` + `pages/Matricula.tsx` |
+| 05 Rendimiento académico | `/api/v1/rendimiento` + `pages/Rendimiento.tsx` |
+| 06 Eficiencia terminal y titulación | `/api/v1/eficiencia` (máx. 3 generaciones) |
+| 07 Evaluación docente | `/api/v1/docentes` (alumnos vs directivos) |
+| 08 Filtrado dinámico | `components/filters/FilterBar` + Zustand |
+| 09 Exportar reportes | `/api/v1/reports/pdf` (WeasyPrint) |
+
+## Formato esperado de los CSV
+
+| Dataset | Columnas requeridas |
+|---------|---------------------|
+| `matricula` | `ciclo_escolar, cuatrimestre, programa_educativo, total, nuevo_ingreso, bajas_reprobacion, bajas_desercion, hombres, mujeres` (opcional: `poblacion_edad_escolar, egresados_nms`) |
+| `evaluacion_academica` | `ciclo_escolar, cuatrimestre, programa_educativo, promedio_pe, num_pe` |
+| `titulacion` | `generacion, programa_educativo, matricula_generacional, concluyeron_estudios, egresados, titulados` |
+| `evaluacion_docente` | `ciclo_escolar, docente_id, docente_nombre, programa_educativo, evaluador_tipo, puntaje` (`evaluador_tipo` ∈ {alumno, directivo}) |
+
+Filas con errores se reportan al final del job sin abortar la carga completa.
+
+## Estructura
+
+```
+.
+├── backend/         FastAPI + workers Celery + Alembic
+├── frontend/        React + TypeScript + Vite + ECharts
+├── nginx/           configs adicionales
+├── postgres-init/   scripts SQL de bootstrap
+├── docker-compose.yml          (producción)
+├── docker-compose.dev.yml      (desarrollo, hot-reload)
+├── start.sh         instalación + arranque producción
+├── dev.sh           desarrollo
+└── .env.example     plantilla de variables
+```
+
+## Tests
+
+```bash
+# Backend
+docker compose -f docker-compose.dev.yml exec backend pytest
+
+# Frontend
+cd frontend && npm run test
+```
+
+## Seguridad
+
+- Contraseñas con Argon2 (passlib).
+- JWT con secreto generado aleatoriamente (32 bytes hex).
+- Rate-limit 120 req/min por IP (configurable).
+- CORS estricto por lista blanca.
+- Pydantic valida todos los inputs.
